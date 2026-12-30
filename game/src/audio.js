@@ -265,6 +265,28 @@ export function createAudio() {
     }
   }
 
+  /** Short, warm crowd swell for scoring ends and clean takeouts. */
+  function playCrowdCheer(strength = 1) {
+    if (muted || !ensureContext() || !ctx) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 620;
+    filter.Q.value = 0.7;
+    const gain = ctx.createGain();
+    const level = Math.max(0.08, Math.min(1, strength)) * 0.10;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(level, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    src.start(now, Math.random() * 0.7, 0.8);
+    src.stop(now + 0.8);
+  }
+
   return {
     unlock,
     setMuted,
@@ -277,5 +299,6 @@ export function createAudio() {
     playClick,
     playScoreChime,
     playMatchFanfare,
+    playCrowdCheer,
   };
 }

@@ -23,6 +23,8 @@ export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_OVER = 'over';
+export const SCREEN_BRACKET = 'bracket';
+export const SCREEN_RECORDS = 'records';
 
 // Scale world units so 1 foot ~= 22 world units (12-ft house diameter = 264 -> R = 132)
 const PX_PER_FOOT = 22;
@@ -246,6 +248,13 @@ export function createRenderer(canvas) {
   const woodPattern = ctx.createPattern(woodTex, 'repeat');
   const redSprite = buildStoneSprite(TEAM_CRIMSON, 101);
   const goldSprite = buildStoneSprite(TEAM_GOLD, 202);
+  const snow = Array.from({ length: 72 }, (_, i) => ({
+    x: (i * 193 + 37) % VIEW.width,
+    y: (i * 127 + 19) % VIEW.height,
+    speed: 10 + (i % 9) * 2.8,
+    size: 0.8 + (i % 4) * 0.45,
+    phase: i * 0.71,
+  }));
 
   function resize() {
     const dpr = window.devicePixelRatio || 1;
@@ -280,17 +289,50 @@ export function createRenderer(canvas) {
   function getButtons(screen, state) {
     const list = [];
     if (screen === SCREEN_TITLE) {
-      list.push({ id: 'start', x: VIEW.width / 2 - 140, y: 472, w: 280, h: 58, label: 'PLAY MATCH' });
+      list.push({ id: 'start', x: 334, y: 472, w: 184, h: 54, label: 'QUICK MATCH' });
+      list.push({ id: 'tournament', x: 548, y: 472, w: 184, h: 54, label: 'TOURNAMENT' });
+      list.push({ id: 'records', x: 762, y: 472, w: 184, h: 54, label: 'CLUB RECORDS' });
+      list.push({ id: 'help', x: 1070, y: 523, w: 116, h: 32, label: 'HELP  (H)' });
+      if (state.tutorialOpen) {
+        list.push({ id: 'tutorialSkip', x: 514, y: 526, w: 148, h: 42, label: 'SKIP' });
+        list.push({ id: 'tutorialNext', x: 686, y: 526, w: 148, h: 42, label: state.tutorialStep >= 4 ? 'GOT IT' : 'NEXT' });
+      }
+      return list;
+    }
+    if (screen === SCREEN_BRACKET) {
+      if (state.tournamentStatus === 'advance') {
+        list.push({ id: 'tournamentContinue', x: VIEW.width / 2 - 150, y: 526, w: 300, h: 52, label: 'CONTINUE TO NEXT ROUND' });
+      }
+      list.push({ id: 'title', x: VIEW.width / 2 - 150, y: 588, w: 300, h: 42, label: 'BACK TO CLUBHOUSE' });
+      return list;
+    }
+    if (screen === SCREEN_RECORDS) {
+      list.push({ id: 'title', x: VIEW.width / 2 - 140, y: 574, w: 280, h: 48, label: 'BACK TO CLUBHOUSE' });
       return list;
     }
     if (screen === SCREEN_PAUSED) {
       list.push({ id: 'resume', x: VIEW.width / 2 - 130, y: 318, w: 260, h: 48, label: 'RESUME' });
       list.push({ id: 'restart', x: VIEW.width / 2 - 130, y: 378, w: 260, h: 46, label: 'RESTART MATCH' });
       list.push({ id: 'mute', x: VIEW.width / 2 - 130, y: 436, w: 260, h: 44, label: 'SOUND' });
+      if (state.tutorialOpen) {
+        list.push({ id: 'tutorialSkip', x: 514, y: 526, w: 148, h: 42, label: 'SKIP' });
+        list.push({ id: 'tutorialNext', x: 686, y: 526, w: 148, h: 42, label: 'NEXT' });
+      }
       return list;
     }
     if (screen === SCREEN_OVER || state.phase === PHASE_OVER) {
-      list.push({ id: 'restart', x: VIEW.width / 2 - 140, y: 506, w: 280, h: 54, label: 'PLAY AGAIN (R)' });
+      list.push({
+        id: 'restart',
+        x: VIEW.width / 2 - 140,
+        y: 506,
+        w: 280,
+        h: 54,
+        label: state.tournamentStatus ? 'TOURNAMENT BRACKET (R)' : 'PLAY AGAIN (R)',
+      });
+      if (state.tutorialOpen) {
+        list.push({ id: 'tutorialSkip', x: 514, y: 526, w: 148, h: 42, label: 'SKIP' });
+        list.push({ id: 'tutorialNext', x: 686, y: 526, w: 148, h: 42, label: 'NEXT' });
+      }
       return list;
     }
     // HUD top-right utility buttons
@@ -299,12 +341,21 @@ export function createRenderer(canvas) {
 
     if (state.phase === PHASE_END) {
       list.push({ id: 'nextEnd', x: 56, y: 516, w: 224, h: 50, label: 'NEXT END' });
+      if (state.tutorialOpen) {
+        list.push({ id: 'tutorialSkip', x: 514, y: 526, w: 148, h: 42, label: 'SKIP' });
+        list.push({ id: 'tutorialNext', x: 686, y: 526, w: 148, h: 42, label: 'NEXT' });
+      }
       return list;
     }
     // Bottom dock curl toggle buttons during active play
     if (state.phase === PHASE_AIM && state.turn === TEAM_CRIMSON) {
       list.push({ id: 'curlLeft', x: 26, y: VIEW.height - 68, w: 124, h: 46, label: 'CCW' });
       list.push({ id: 'curlRight', x: 158, y: VIEW.height - 68, w: 124, h: 46, label: 'CW' });
+    }
+    list.push({ id: 'help', x: 1120, y: 76, w: 92, h: 28, label: 'HELP (H)' });
+    if (state.tutorialOpen) {
+      list.push({ id: 'tutorialSkip', x: 514, y: 526, w: 148, h: 42, label: 'SKIP' });
+      list.push({ id: 'tutorialNext', x: 686, y: 526, w: 148, h: 42, label: state.tutorialStep >= 4 ? 'GOT IT' : 'NEXT' });
     }
     return list;
   }
@@ -588,18 +639,18 @@ export function createRenderer(canvas) {
       const alpha = Math.max(0, Math.min(1, t.life / (t.swept ? 1.85 : 1.15)));
       if (t.swept) {
         // Polished ice brush track (wider crisp shimmering frost lane)
-        ctx.fillStyle = `rgba(255, 255, 255, ${0.42 * alpha})`;
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.32 * alpha})`;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, 13.5, 0, Math.PI * 2);
+        ctx.ellipse(t.x, t.y, 14.5, 9.5, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = `rgba(142, 212, 248, ${0.24 * alpha})`;
+        ctx.fillStyle = `rgba(142, 212, 248, ${0.20 * alpha})`;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, 17, 0, Math.PI * 2);
+        ctx.ellipse(t.x, t.y, 19, 12, 0, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = `rgba(180, 215, 238, ${0.24 * alpha})`;
+        ctx.fillStyle = `rgba(180, 215, 238, ${0.17 * alpha})`;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, 7.5, 0, Math.PI * 2);
+        ctx.ellipse(t.x, t.y, 8, 5, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -918,7 +969,7 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawHud(state, muted, hoverId) {
+  function drawHud(state, muted, hoverId, opts = {}) {
     // Top Clubhouse Scoreboard Bar
     ctx.save();
     ctx.fillStyle = PALETTE.hudBg;
@@ -1044,7 +1095,8 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'right';
     ctx.fillStyle = PALETTE.textLight;
     ctx.font = `700 15px ${FONT_UI}`;
-    ctx.fillText('GOLD  (AI)', 1084, 32);
+    ctx.fillStyle = opts.opponent?.color || PALETTE.textLight;
+    ctx.fillText(opts.opponent ? opts.opponent.name : 'GOLD  (AI)', 1084, 32);
 
     for (let i = 0; i < MATCH.stonesPerTeam; i += 1) {
       const lit = i < state.stonesLeft[TEAM_GOLD];
@@ -1072,6 +1124,7 @@ export function createRenderer(canvas) {
     // Mute (M) & Pause (P) icon buttons on top right
     drawIconButton(VIEW.width - 110, 20, 42, 42, 'mute', muted, hoverId === 'mute');
     drawIconButton(VIEW.width - 60, 20, 42, 42, 'pause', false, hoverId === 'pause');
+    drawButton({ x: 1120, y: 76, w: 92, h: 28, label: 'HELP (H)' }, hoverId === 'help', false);
 
     // Transient status / event banner below HUD
     if (state.noticeTimer > 0 && state.noticeText) {
@@ -1355,14 +1408,14 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawTitlePanel(hoverId) {
+  function drawTitlePanel(hoverId, opts = {}) {
     ctx.save();
     // Subtle dark scrim behind panel only so gleaming curling sheet shows cleanly around it
     ctx.fillStyle = 'rgba(12, 8, 6, 0.32)';
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
     const pw = 660;
-    const ph = 420;
+    const ph = 452;
     const px = (VIEW.width - pw) * 0.5;
     const py = 148;
 
@@ -1423,14 +1476,202 @@ export function createRenderer(canvas) {
       ctx.fillText(rows[i][1], px + 164, ry);
     }
 
-    // Play CTA
-    drawButton({ x: VIEW.width / 2 - 140, y: 472, w: 280, h: 58, label: 'PLAY MATCH' }, hoverId === 'start', true);
+    // Three clear modes keep the existing quick match one click away.
+    drawButton({ x: 334, y: 472, w: 184, h: 54, label: 'QUICK MATCH' }, hoverId === 'start', true);
+    const resumeCup = opts.tournament && ['active', 'advance'].includes(opts.tournament.status);
+    drawButton({ x: 548, y: 472, w: 184, h: 54, label: resumeCup ? 'RESUME CUP' : 'TOURNAMENT' }, hoverId === 'tournament', false);
+    drawButton({ x: 762, y: 472, w: 184, h: 54, label: 'CLUB RECORDS' }, hoverId === 'records', false);
+    drawButton({ x: 1070, y: 523, w: 116, h: 32, label: 'HELP  (H)' }, hoverId === 'help', false);
 
     ctx.textAlign = 'center';
     ctx.fillStyle = PALETTE.textMuted;
     ctx.font = `500 12px ${FONT_UI}`;
-    ctx.fillText('Press Space, Enter, or click Play Match to begin', VIEW.width * 0.5, py + ph - 18);
+    ctx.fillText('4-end quick match · 3-round club championship · Records: L · Help: H', VIEW.width * 0.5, py + ph - 18);
+    if (opts.tutorialOpen) drawTutorialOverlay(opts.tutorialStep, hoverId, SCREEN_TITLE);
 
+    ctx.restore();
+  }
+
+  function drawRecordsPanel(records, hoverId) {
+    const r = records || {};
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 7, 6, 0.60)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    const px = 362;
+    const py = 120;
+    const pw = 556;
+    const ph = 492;
+    ctx.fillStyle = PALETTE.panelBg;
+    roundRectPath(ctx, px, py, pw, ph, 18);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.brass;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.brassLight;
+    ctx.font = `700 13px ${FONT_UI}`;
+    ctx.fillText('GRANITE & GOLD · CLUB ARCHIVE', VIEW.width / 2, py + 40);
+    ctx.fillStyle = PALETTE.textLight;
+    ctx.font = `700 38px ${FONT_DISPLAY}`;
+    ctx.fillText('Club Records', VIEW.width / 2, py + 90);
+    const rows = [
+      ['Matches won', r.matchesWon || 0],
+      ['Matches lost', r.matchesLost || 0],
+      ['Ends won', r.endsWon || 0],
+      ['Points scored', r.totalPoints || 0],
+      ['Best end score', r.bestEndScore || 0],
+      ['Takeouts made', r.takeoutsMade || 0],
+      ['Tournament titles', r.tournamentTitles || 0],
+      ['Best tournament round', ['—', 'Quarterfinal', 'Semifinal', 'Final'][r.bestTournamentRound || 0] || 'Final'],
+    ];
+    for (let i = 0; i < rows.length; i += 1) {
+      const y = py + 133 + i * 38;
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.035)' : 'rgba(212,168,79,0.075)';
+      roundRectPath(ctx, px + 54, y - 15, pw - 108, 30, 6);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.font = `600 14px ${FONT_UI}`;
+      ctx.fillText(rows[i][0], px + 76, y + 1);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = PALETTE.textLight;
+      ctx.font = `700 14px ${FONT_UI}`;
+      ctx.fillText(String(rows[i][1]), px + pw - 76, y + 1);
+    }
+    drawButton({ x: VIEW.width / 2 - 140, y: 574, w: 280, h: 48, label: 'BACK TO CLUBHOUSE' }, hoverId === 'title', true);
+    ctx.restore();
+  }
+
+  function drawBracketPanel(opts, hoverId) {
+    const tournament = opts.tournament || { round: 0, status: 'active', wins: 0 };
+    const names = opts.opponents || [];
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 7, 6, 0.62)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    const px = 310;
+    const py = 116;
+    const pw = 660;
+    const ph = 520;
+    ctx.fillStyle = PALETTE.panelBg;
+    roundRectPath(ctx, px, py, pw, ph, 18);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.brass;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    const title = tournament.status === 'champion' ? 'Club Champion!' : tournament.status === 'eliminated' ? 'Tournament Over' : 'Club Championship';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = tournament.status === 'champion' ? PALETTE.brassLight : PALETTE.textLight;
+    ctx.font = `700 38px ${FONT_DISPLAY}`;
+    ctx.fillText(title, VIEW.width / 2, py + 60);
+    const rounds = ['Quarterfinal', 'Semifinal', 'Final'];
+    const rows = names.slice(0, 3).map((opponent, i) => {
+      let result = 'LOCKED';
+      if (tournament.status === 'champion' || i < tournament.round) result = 'WON';
+      else if (tournament.status === 'eliminated' && i === tournament.round) result = 'LOST';
+      else if (tournament.status === 'advance' && i === tournament.round) result = 'WON';
+      else if (tournament.status === 'advance' && i === tournament.round + 1) result = 'UP NEXT';
+      else if (tournament.status === 'active' && i === tournament.round) result = 'UP NEXT';
+      return { y: py + 145 + i * 90, name: opponent.name, result };
+    });
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      const active = tournament.round === i && tournament.status !== 'champion' && tournament.status !== 'eliminated';
+      ctx.fillStyle = active ? 'rgba(212,168,79,0.18)' : 'rgba(255,255,255,0.045)';
+      roundRectPath(ctx, px + 82, row.y - 28, pw - 164, 64, 10);
+      ctx.fill();
+      ctx.strokeStyle = active ? PALETTE.brass : 'rgba(255,255,255,0.10)';
+      ctx.lineWidth = active ? 1.5 : 1;
+      ctx.stroke();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = PALETTE.brassLight;
+      ctx.font = `700 11px ${FONT_UI}`;
+      ctx.fillText(`ROUND ${i + 1} · ${rounds[i].toUpperCase()}`, px + 104, row.y - 7);
+      ctx.fillStyle = PALETTE.textLight;
+      ctx.font = `600 16px ${FONT_UI}`;
+      ctx.fillText(row.name, px + 104, row.y + 16);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = row.result === 'WON' ? PALETTE.textGood : row.result === 'LOST' ? PALETTE.textBad : PALETTE.textMuted;
+      ctx.font = `700 11px ${FONT_UI}`;
+      ctx.fillText(row.result, px + pw - 104, row.y + 6);
+    }
+    const message = tournament.status === 'champion'
+      ? 'Three wins. The championship trophy is yours.'
+      : tournament.status === 'eliminated'
+        ? 'A tough draw ends this championship run. Your best round is saved.'
+        : tournament.status === 'advance'
+          ? 'Round complete — you earned a place in the next match.'
+          : `Next up: ${rounds[tournament.round] || 'Quarterfinal'} · four ends against a stronger club rival.`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.font = `500 13px ${FONT_UI}`;
+    ctx.fillText(message, VIEW.width / 2, py + 408);
+    if (tournament.status === 'advance') {
+      drawButton({ x: VIEW.width / 2 - 150, y: 526, w: 300, h: 52, label: 'CONTINUE TO NEXT ROUND' }, hoverId === 'tournamentContinue', true);
+    }
+    drawButton({ x: VIEW.width / 2 - 150, y: 588, w: 300, h: 42, label: 'BACK TO CLUBHOUSE' }, hoverId === 'title', false);
+    ctx.restore();
+  }
+
+  function drawSnow(time) {
+    ctx.save();
+    for (const flake of snow) {
+      const y = (flake.y + time * flake.speed) % VIEW.height;
+      const x = flake.x + Math.sin(time * 0.34 + flake.phase) * 13;
+      const sparkle = (Math.sin(time * 2.2 + flake.phase) + 1) * 0.5;
+      ctx.globalAlpha = 0.22 + sparkle * 0.42;
+      ctx.fillStyle = '#dff6ff';
+      ctx.beginPath();
+      ctx.arc(x, y, flake.size * (0.75 + sparkle * 0.3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawTutorialOverlay(stepIndex, hoverId, screen) {
+    const steps = [
+      { title: '1 / 5 · AIM', text: 'Move the mouse over the sheet. Q / W or ↑ and E make fine adjustments.', rect: [390, 105, 480, 485] },
+      { title: '2 / 5 · CURL', text: 'Choose CCW to curl left or CW to curl right before delivery.', rect: [20, 640, 270, 66] },
+      { title: '3 / 5 · POWER', text: 'Hold Space or the mouse, then release in a power zone: Draw, Guard, Hit.', rect: [300, 625, 660, 82] },
+      { title: '4 / 5 · SWEEP', text: 'While your stone slides, hold the mouse, tap S, or swipe side-to-side.', rect: [300, 625, 660, 82] },
+      {
+        title: '5 / 5 · SCORING',
+        text: 'The closest stone in the house scores; each additional closer stone adds a point.',
+        rect: screen === SCREEN_TITLE ? [356, 310, 568, 122] : [16, 12, 1128, 58],
+      },
+    ];
+    const step = steps[Math.max(0, Math.min(steps.length - 1, stepIndex))];
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 11, 16, 0.62)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.strokeStyle = '#ffe08a';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#ffe08a';
+    ctx.shadowBlur = 16;
+    roundRectPath(ctx, step.rect[0], step.rect[1], step.rect[2], step.rect[3], 12);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    const px = 382;
+    const py = 246;
+    const pw = 516;
+    const ph = 214;
+    ctx.fillStyle = PALETTE.panelBg;
+    roundRectPath(ctx, px, py, pw, ph, 16);
+    ctx.fill();
+    ctx.strokeStyle = PALETTE.brass;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PALETTE.brassLight;
+    ctx.font = `700 14px ${FONT_UI}`;
+    ctx.fillText('CURLING QUICK LESSON', VIEW.width / 2, py + 36);
+    ctx.fillStyle = PALETTE.textLight;
+    ctx.font = `700 30px ${FONT_DISPLAY}`;
+    ctx.fillText(step.title, VIEW.width / 2, py + 82);
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.font = `500 14px ${FONT_UI}`;
+    ctx.fillText(step.text, VIEW.width / 2, py + 120, pw - 58);
+    drawButton({ x: 514, y: 526, w: 148, h: 42, label: 'SKIP' }, hoverId === 'tutorialSkip', false);
+    drawButton({ x: 686, y: 526, w: 148, h: 42, label: stepIndex >= 4 ? 'GOT IT' : 'NEXT' }, hoverId === 'tutorialNext', true);
     ctx.restore();
   }
 
@@ -1558,7 +1799,7 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawMatchOverPanel(state, hoverId) {
+  function drawMatchOverPanel(state, hoverId, opts = {}) {
     ctx.save();
     ctx.fillStyle = 'rgba(10, 7, 6, 0.52)';
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
@@ -1583,15 +1824,44 @@ export function createRenderer(canvas) {
     ctx.textAlign = 'center';
     ctx.fillStyle = PALETTE.brassLight;
     ctx.font = `700 12px ${FONT_UI}`;
-    ctx.fillText('FINAL RESULT  ·  4 ENDS COMPLETE', VIEW.width * 0.5, py + 44);
+    const tournamentResult = opts.mode === 'tournament'
+      ? (opts.tournament?.status === 'champion' ? 'CHAMPIONSHIP FINAL · TROPHY WON'
+        : opts.tournament?.status === 'eliminated' ? `${opts.opponent?.title || 'TOURNAMENT'} · ELIMINATED`
+          : `${opts.opponent?.title || 'TOURNAMENT'} · ROUND WON`)
+      : 'FINAL RESULT  ·  4 ENDS COMPLETE';
+    ctx.fillText(tournamentResult, VIEW.width * 0.5, py + 44);
 
     ctx.fillStyle = winnerColor;
     ctx.font = `700 44px ${FONT_DISPLAY}`;
-    ctx.fillText(winner, VIEW.width * 0.5, py + 96);
+    const resultTitle = opts.mode === 'tournament'
+      ? (opts.tournament?.status === 'champion' ? 'Cup Champion!' : opts.tournament?.status === 'eliminated' ? 'Eliminated' : 'Round Won!')
+      : winner;
+    ctx.fillText(resultTitle, VIEW.width * 0.5, py + 96);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = `700 28px ${FONT_DISPLAY}`;
     ctx.fillText(`${rScore}  —  ${gScore}`, VIEW.width * 0.5, py + 136);
+    if (opts.tournament?.status === 'champion') {
+      ctx.save();
+      ctx.translate(px + 48, py + 96);
+      ctx.fillStyle = PALETTE.brassLight;
+      ctx.strokeStyle = PALETTE.brass;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-20, -8);
+      ctx.lineTo(-16, 11);
+      ctx.quadraticCurveTo(0, 22, 16, 11);
+      ctx.lineTo(20, -8);
+      ctx.lineTo(11, -3);
+      ctx.lineTo(0, -11);
+      ctx.lineTo(-11, -3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillRect(-3, 18, 6, 12);
+      ctx.fillRect(-14, 30, 28, 4);
+      ctx.restore();
+    }
 
     // Full box score table
     const tx = px + 60;
@@ -1639,7 +1909,13 @@ export function createRenderer(canvas) {
       py + 294
     );
 
-    drawButton({ x: VIEW.width / 2 - 140, y: 506, w: 280, h: 54, label: 'PLAY AGAIN  (R)' }, hoverId === 'restart', true);
+    drawButton({
+      x: VIEW.width / 2 - 140,
+      y: 506,
+      w: 280,
+      h: 54,
+      label: opts.mode === 'tournament' ? 'TOURNAMENT BRACKET  (R)' : 'PLAY AGAIN  (R)',
+    }, hoverId === 'restart', true);
     ctx.restore();
   }
 
@@ -1654,7 +1930,6 @@ export function createRenderer(canvas) {
 
     ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
     drawClubSurround();
-
     // Camera transform for world curling sheet
     ctx.save();
     const shakeX = state.shakeTimer > 0 ? Math.sin(state.elapsed * 95) * state.shakeMag * (state.shakeTimer / 0.16) : 0;
@@ -1682,22 +1957,43 @@ export function createRenderer(canvas) {
     drawBroom(state);
     drawParticles(state);
     ctx.restore();
+    if (screen === SCREEN_TITLE || screen === SCREEN_BRACKET || screen === SCREEN_RECORDS) drawSnow(opts.time || 0);
 
     // Overlays & HUD
     if (screen === SCREEN_TITLE) {
-      drawTitlePanel(hoverId);
+      drawTitlePanel(hoverId, opts);
+      if (opts.fadeAlpha > 0) drawFade(opts.fadeAlpha);
+      return;
+    }
+    if (screen === SCREEN_BRACKET) {
+      drawBracketPanel(opts, hoverId);
+      if (opts.fadeAlpha > 0) drawFade(opts.fadeAlpha);
+      return;
+    }
+    if (screen === SCREEN_RECORDS) {
+      drawRecordsPanel(opts.records, hoverId);
+      if (opts.fadeAlpha > 0) drawFade(opts.fadeAlpha);
       return;
     }
 
-    drawHud(state, muted, hoverId);
+    drawHud(state, muted, hoverId, opts);
 
     if (screen === SCREEN_PAUSED) {
       drawPausedPanel(muted, hoverId);
     } else if (state.phase === PHASE_END) {
       drawEndPanel(state, hoverId);
     } else if (state.phase === PHASE_OVER || screen === SCREEN_OVER) {
-      drawMatchOverPanel(state, hoverId);
+      drawMatchOverPanel(state, hoverId, opts);
     }
+    if (opts.tutorialOpen) drawTutorialOverlay(opts.tutorialStep, hoverId, screen);
+    if (opts.fadeAlpha > 0) drawFade(opts.fadeAlpha);
+  }
+
+  function drawFade(alpha) {
+    ctx.save();
+    ctx.fillStyle = `rgba(8, 7, 6, ${Math.max(0, Math.min(1, alpha))})`;
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.restore();
   }
 
   resize();

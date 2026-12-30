@@ -9,6 +9,8 @@ export const ACT_RESTART = 8;
 export const ACT_CURL_LEFT = 16;
 export const ACT_CURL_RIGHT = 32;
 export const ACT_SWEEP_TAP = 64;
+export const ACT_HELP = 128;
+export const ACT_RECORDS = 256;
 
 const KEY_CURL_LEFT = new Set(['KeyA', 'ArrowLeft']);
 const KEY_CURL_RIGHT = new Set(['KeyD', 'ArrowRight']);
@@ -69,6 +71,10 @@ export function createInput(canvas, viewTransform) {
       if (!e.repeat) actions |= ACT_MUTE;
     } else if (KEY_RESTART.has(e.code)) {
       if (!e.repeat) actions |= ACT_RESTART;
+    } else if (e.code === 'KeyH') {
+      if (!e.repeat) actions |= ACT_HELP;
+    } else if (e.code === 'KeyL') {
+      if (!e.repeat) actions |= ACT_RECORDS;
     } else {
       return;
     }

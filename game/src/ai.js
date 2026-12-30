@@ -35,7 +35,7 @@ function solveAimForPoint(tx, ty, power, spin, stones) {
 }
 
 /** Score a simulated post-shot board state from Team Gold's perspective. */
-function evaluateBoard(simResult, priorScore, shotsThrownInEnd, aiHasHammer) {
+function evaluateBoard(simResult, priorScore, shotsThrownInEnd, aiHasHammer, context) {
   const { stones, thrown } = simResult;
   if (!thrown.active) {
     // Throwing away a stone without clearing an enemy is bad
@@ -48,10 +48,16 @@ function evaluateBoard(simResult, priorScore, shotsThrownInEnd, aiHasHammer) {
   const post = computeEndScore(stones);
   let score = 0;
 
-  // 1. Primary objective: expected end points swing
-  if (post.team === TEAM_GOLD) score += 26 + post.points * 20;
+  // 1. Primary objective: expected end points swing, weighted by match situation.
+  const lateEnd = shotsThrownInEnd >= 11;
+  const peelPlan = context.ahead && lateEnd;
+  const drawPlan = context.behind && lateEnd;
+  if (post.team === TEAM_GOLD) score += 26 + post.points * (context.protectHammer ? 25 : 20);
   else if (post.team === TEAM_CRIMSON) score -= 24 + post.points * 20;
   else score += aiHasHammer ? 4 : -4;
+  if (context.mustScore && post.team === TEAM_GOLD) score += 14 + post.points * 8;
+  if (peelPlan && post.team !== TEAM_CRIMSON) score += 5;
+  if (drawPlan && post.team === TEAM_GOLD) score += 9 + post.points * 3;
 
   // 2. Positional closeness to the button (encourages great draws even when behind)
   let bestGold = 999;
@@ -77,6 +83,18 @@ function evaluateBoard(simResult, priorScore, shotsThrownInEnd, aiHasHammer) {
     }
   }
 
+  // A close stone beside the opponent's shot rock is valuable freeze pressure.
+  if (thrown.active && context.freezeTarget) {
+    const gap = Math.hypot(thrown.x - context.freezeTarget.x, thrown.y - context.freezeTarget.y);
+    if (gap < STONE.radius * 2.8) score += (STONE.radius * 2.8 - gap) * 0.34;
+  }
+  // Reward removing a guard only when the AI is protecting a lead late.
+  if (peelPlan && context.guards.length) {
+    for (const guard of context.guards) {
+      if (!stones.some((s) => s.active && s.id === guard.id)) score += 8;
+    }
+  }
+
   if (bestGold < 400) score += (400 - bestGold) * 0.095;
   if (bestRed < 400) score -= (400 - bestRed) * 0.075;
 
@@ -92,13 +110,31 @@ function evaluateBoard(simResult, priorScore, shotsThrownInEnd, aiHasHammer) {
 }
 
 export function createAI(random) {
-  function chooseShot(state) {
+  function chooseShot(state, difficulty = 1) {
     const stones = state.stones;
     const prior = computeEndScore(stones);
     const totalPerEnd = MATCH.stonesPerTeam * 2;
     const thrownSoFar = totalPerEnd - (state.stonesLeft[0] + state.stonesLeft[1]);
     const aiHasHammer = state.hammer === TEAM_GOLD;
     const behind = prior.team === TEAM_CRIMSON;
+    const matchBehind = state.scores[TEAM_GOLD] < state.scores[TEAM_CRIMSON];
+    const matchAhead = state.scores[TEAM_GOLD] > state.scores[TEAM_CRIMSON];
+    const finalEnd = state.end >= state.totalEnds;
+    const context = {
+      behind: behind || (finalEnd && matchBehind),
+      ahead: (prior.team === TEAM_GOLD && !(finalEnd && matchBehind)) || (finalEnd && matchAhead),
+      freezeTarget: null,
+      guards: [],
+      mustScore: finalEnd && matchBehind && aiHasHammer && state.stonesLeft[TEAM_GOLD] === 1,
+      protectHammer: finalEnd && !matchBehind && aiHasHammer && state.stonesLeft[TEAM_GOLD] === 1,
+    };
+    const redStones = stones.filter((s) => s.active && !s.removing && s.team === TEAM_CRIMSON);
+    for (const s of redStones) {
+      const d = distanceToButton(s.x, s.y);
+      if (d < SHEET.houseR8 + STONE.radius && (!context.freezeTarget
+        || d < distanceToButton(context.freezeTarget.x, context.freezeTarget.y))) context.freezeTarget = s;
+    }
+    context.guards = redStones.filter((s) => s.x < SHEET.teeX - SHEET.houseR12 && Math.abs(s.y) < SHEET.houseR12);
 
     const candidates = [];
 
@@ -118,9 +154,35 @@ export function createAI(random) {
         candidates.push({ angle: solved.angle, power: t.p, spin, label: 'Draw' });
       }
     }
+    if (context.behind && difficulty >= 1.05) {
+      for (const guard of stones) {
+        if (!guard.active || guard.removing || guard.team !== TEAM_CRIMSON
+          || guard.x < SHEET.farHogX || guard.x >= SHEET.teeX - SHEET.houseR12) continue;
+        const tx = Math.min(SHEET.teeX + 26, guard.x + 42);
+        const power = 0.48;
+        for (const spin of [-1, 1]) {
+          const solved = solveAimForPoint(tx, guard.y, power, spin, null);
+          candidates.push({ angle: solved.angle, power, spin, label: 'Draw Behind Guard' });
+        }
+      }
+    }
+
+    // Freeze shots: approach a threatening stone at gentle weight instead of always drawing
+    // directly to the button. The rollout decides whether the result is actually useful.
+    if (context.freezeTarget && difficulty >= 1.25) {
+      for (const offset of [-STONE.radius * 1.55, STONE.radius * 1.55]) {
+        const tx = context.freezeTarget.x - STONE.radius * 1.25;
+        const ty = context.freezeTarget.y + offset;
+        for (const spin of [-1, 1]) {
+          const power = 0.35;
+          const solved = solveAimForPoint(tx, ty, power, spin, null);
+          candidates.push({ angle: solved.angle, power, spin, label: 'Freeze' });
+        }
+      }
+    }
 
     // 2. Guards (center guard & slight corner guards) early in the end
-    if (thrownSoFar <= 8 && !behind) {
+    if (thrownSoFar <= 8 && !context.behind) {
       const guardTargets = [
         { tx: SHEET.teeX - SHEET.houseR12 - 42, ty: 0, p: 0.34 },
         { tx: SHEET.teeX - SHEET.houseR12 - 34, ty: -42, p: 0.35 },
@@ -130,6 +192,37 @@ export function createAI(random) {
         const spin = t.ty >= 0 ? 1 : -1;
         const solved = solveAimForPoint(t.tx, t.ty, t.p, spin, null);
         candidates.push({ angle: solved.angle, power: t.p, spin, label: 'Guard' });
+      }
+    }
+
+    // Peel central guards late while protecting a lead; this removes clutter and reduces
+    // the opponent's draw routes. Candidate evaluation requires the guard to actually leave.
+    if (context.ahead && thrownSoFar >= 10) {
+      for (const guard of context.guards.slice(0, 3)) {
+        for (const p of [0.83, 0.94]) {
+          const spin = guard.y >= 0 ? 1 : -1;
+          const solved = solveAimForPoint(guard.x, guard.y, p, spin, null);
+          candidates.push({ angle: solved.angle, power: p, spin, label: 'Peel' });
+        }
+      }
+    }
+
+    // Explicit double-takeout lines through neighboring enemy stones. Physics rollout
+    // remains the final arbiter, so incidental misses are naturally penalized.
+    if (difficulty >= 1.3) {
+      for (let i = 0; i < redStones.length; i += 1) {
+        for (let j = i + 1; j < redStones.length; j += 1) {
+          const a = redStones[i];
+          const b = redStones[j];
+          const separation = Math.hypot(a.x - b.x, a.y - b.y);
+          if (separation > STONE.radius * 4 || Math.abs(a.y - b.y) < 1) continue;
+          const tx = (a.x + b.x) * 0.5;
+          const ty = (a.y + b.y) * 0.5;
+          const power = 0.82;
+          const spin = a.y + b.y >= 0 ? 1 : -1;
+          const solved = solveAimForPoint(tx, ty, power, spin, null);
+          candidates.push({ angle: solved.angle, power, spin, label: 'Double Takeout' });
+        }
       }
     }
 
@@ -147,7 +240,7 @@ export function createAI(random) {
     const maxTargets = Math.min(3, redTargets.length);
     for (let i = 0; i < maxTargets; i += 1) {
       const rt = redTargets[i];
-      const hitPowers = behind || thrownSoFar >= 10 ? [0.78, 0.90] : [0.74];
+      const hitPowers = context.mustScore || context.behind || thrownSoFar >= 10 ? [0.78, 0.90] : [0.74];
       for (const p of hitPowers) {
         for (const spin of [1, -1]) {
           const solved = solveAimForPoint(rt.x, rt.y, p, spin, null);
@@ -162,7 +255,8 @@ export function createAI(random) {
     for (let i = 0; i < candidates.length; i += 1) {
       const c = candidates[i];
       const res = simulateRollout(c.angle, c.power, c.spin, stones, 0);
-      const val = evaluateBoard(res, prior, thrownSoFar, aiHasHammer) + (random() - 0.5) * 2.2;
+      const val = evaluateBoard(res, prior, thrownSoFar, aiHasHammer, context)
+        + (random() - 0.5) * (4.4 / Math.max(0.7, difficulty));
       if (val > bestScore) {
         bestScore = val;
         best = c;
@@ -170,8 +264,9 @@ export function createAI(random) {
     }
 
     // Small human-like delivery imperfection (keeps matches lively & fair!)
-    const jitterAngle = (random() - 0.5) * 0.011;
-    const jitterPower = (random() - 0.5) * 0.026;
+    const variance = 1 / Math.max(0.65, difficulty);
+    const jitterAngle = (random() - 0.5) * 0.011 * variance;
+    const jitterPower = (random() - 0.5) * 0.026 * variance;
     const finalAngle = Math.max(-STONE.maxAimAngle, Math.min(STONE.maxAimAngle, best.angle + jitterAngle));
     const finalPower = Math.max(0.24, Math.min(0.96, best.power + jitterPower));
 

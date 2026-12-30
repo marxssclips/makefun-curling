@@ -21,16 +21,39 @@ import {
   ACT_CONFIRM,
   ACT_CURL_LEFT,
   ACT_CURL_RIGHT,
+  ACT_HELP,
   ACT_MUTE,
   ACT_PAUSE,
   ACT_RESTART,
+  ACT_RECORDS,
   ACT_SWEEP_TAP,
   createInput,
 } from './input.js';
-import { SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, createRenderer } from './render.js';
+import {
+  SCREEN_BRACKET,
+  SCREEN_OVER,
+  SCREEN_PAUSED,
+  SCREEN_PLAY,
+  SCREEN_RECORDS,
+  SCREEN_TITLE,
+  createRenderer,
+} from './render.js';
 import { stageShot } from './shots.js';
+import {
+  emptyRecords,
+  loadRecords,
+  loadTournament,
+  saveRecords,
+  saveTournament,
+  TUTORIAL_KEY,
+} from './club.js';
 
 const MAX_FRAME = 0.25;
+const OPPONENTS = [
+  { name: 'Mara MacLeod', title: 'QUARTERFINAL · THE STONEWALL', color: '#e8a884', difficulty: 0.82 },
+  { name: 'Theo Frost', title: 'SEMIFINAL · THE TACTICIAN', color: '#98d6f1', difficulty: 1.18 },
+  { name: 'Avery North', title: 'FINAL · THE SKIP', color: '#d8b8ff', difficulty: 1.52 },
+];
 
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
@@ -74,6 +97,24 @@ function runGame() {
   let last = performance.now();
   let hoverId = null;
   let spaceChargeActive = false;
+  let gameMode = 'quick';
+  let transitionTimer = 0;
+  let records = emptyRecords();
+  let tournament = null;
+  let tutorialOpen = false;
+  let tutorialStep = 0;
+  let storage = null;
+  try {
+    storage = window.localStorage;
+    records = loadRecords(storage);
+    tournament = loadTournament(storage);
+    tutorialOpen = storage.getItem(TUTORIAL_KEY) !== 'done';
+  } catch {
+    announce('Local club records are unavailable in this browser session.');
+  }
+  world.state.tournamentStatus = tournament?.status || '';
+  world.state.tutorialOpen = false;
+  world.state.tutorialStep = 0;
 
   // AI turn orchestration state
   let aiPlan = null;       // { angle, power, spin, label, intendedTargetX }
@@ -83,6 +124,43 @@ function runGame() {
   // Seed showcase stones behind the live title screen
   stageShot('start', world, random);
   screen = SCREEN_TITLE;
+  if (!shotName && tutorialOpen) world.state.tutorialOpen = true;
+
+  function setScreen(next) {
+    screen = next;
+    transitionTimer = 0.26;
+  }
+
+  function persistTournament() {
+    if (!storage || !tournament) return;
+    try {
+      saveTournament(storage, tournament);
+      world.state.tournamentStatus = tournament.status;
+    } catch {
+      announce('Unable to save tournament progress in local storage.');
+    }
+  }
+
+  function persistRecords() {
+    if (!storage) return;
+    try {
+      saveRecords(storage, records);
+    } catch {
+      announce('Unable to save club records in local storage.');
+    }
+  }
+
+  function closeTutorial() {
+    tutorialOpen = false;
+    world.state.tutorialOpen = false;
+    if (storage) {
+      try {
+        storage.setItem(TUTORIAL_KEY, 'done');
+      } catch {
+        announce('Tutorial closed, but this browser could not remember it.');
+      }
+    }
+  }
 
   function clearCharge() {
     world.state.charging = false;
@@ -90,28 +168,82 @@ function runGame() {
     input.setPointerCharge(false);
   }
 
-  function startMatch() {
+  function startMatch(mode = 'quick') {
     audio.unlock();
     audio.playClick(660);
+    gameMode = mode;
+    if (mode === 'tournament') {
+      if (!tournament || tournament.status === 'champion' || tournament.status === 'eliminated') {
+        tournament = { round: 0, status: 'active', wins: 0, opponent: OPPONENTS[0].name };
+      } else if (tournament.status === 'advance') {
+        tournament.round += 1;
+        tournament.status = 'active';
+      }
+      tournament.opponent = OPPONENTS[tournament.round].name;
+      persistTournament();
+    }
     world.resetMatch();
+    world.state.tournamentStatus = mode === 'tournament' ? tournament?.status || '' : '';
     world.snapCamera();
     aiPlan = null;
     aiPhase = 'idle';
     clearCharge();
-    screen = SCREEN_PLAY;
+    setScreen(SCREEN_PLAY);
     accumulator = 0;
-    announce(`Granite & Gold match started. End 1 of 4. Your turn.`);
+    announce(mode === 'tournament'
+      ? `${OPPONENTS[tournament.round].title}: playing against ${OPPONENTS[tournament.round].name}.`
+      : 'Granite & Gold quick match started. End 1 of 4. Your turn.');
   }
 
   function handleButtonClick(btnId) {
     audio.unlock();
-    if (btnId === 'start' || btnId === 'restart') {
-      startMatch();
+    if (btnId === 'start') {
+      startMatch('quick');
+      return true;
+    }
+    if (btnId === 'restart') {
+      if (screen === SCREEN_OVER && gameMode === 'tournament') setScreen(SCREEN_BRACKET);
+      else startMatch(gameMode);
+      return true;
+    }
+    if (btnId === 'tournament') {
+      startMatch('tournament');
+      return true;
+    }
+    if (btnId === 'records') {
+      setScreen(SCREEN_RECORDS);
+      return true;
+    }
+    if (btnId === 'title') {
+      setScreen(SCREEN_TITLE);
+      return true;
+    }
+    if (btnId === 'tournamentContinue') {
+      if (tournament?.status === 'advance') {
+        startMatch('tournament');
+      }
+      return true;
+    }
+    if (btnId === 'tutorialSkip' || btnId === 'tutorialNext') {
+      if (btnId === 'tutorialNext' && tutorialStep < 4) {
+        tutorialStep += 1;
+        world.state.tutorialStep = tutorialStep;
+      } else {
+        closeTutorial();
+      }
+      audio.playClick(620);
+      return true;
+    }
+    if (btnId === 'help') {
+      tutorialOpen = true;
+      tutorialStep = 0;
+      world.state.tutorialOpen = true;
+      world.state.tutorialStep = 0;
       return true;
     }
     if (btnId === 'resume') {
       audio.playClick(600);
-      screen = SCREEN_PLAY;
+      setScreen(SCREEN_PLAY);
       announce('Resumed.');
       return true;
     }
@@ -119,10 +251,10 @@ function runGame() {
       audio.playClick(520);
       if (screen === SCREEN_PLAY) {
         clearCharge();
-        screen = SCREEN_PAUSED;
+        setScreen(SCREEN_PAUSED);
         announce('Paused.');
       } else if (screen === SCREEN_PAUSED) {
-        screen = SCREEN_PLAY;
+        setScreen(SCREEN_PLAY);
         announce('Resumed.');
       }
       return true;
@@ -189,8 +321,33 @@ function runGame() {
     const ptrDown = input.takePointerDown();
     const ptrUp = input.takePointerUp();
     const ptr = input.getPointer();
+    if (acts & ACT_HELP) {
+      if (tutorialOpen) closeTutorial();
+      else if (screen !== SCREEN_RECORDS && screen !== SCREEN_BRACKET) {
+        tutorialOpen = true;
+        tutorialStep = 0;
+        world.state.tutorialOpen = true;
+        world.state.tutorialStep = 0;
+      }
+    }
+    if ((acts & ACT_RECORDS) && screen === SCREEN_TITLE && !tutorialOpen) {
+      setScreen(SCREEN_RECORDS);
+      return;
+    }
     const buttons = renderer.getButtons(screen, world.state);
     hoverId = hitTestButton(buttons, ptr);
+
+    if (tutorialOpen) {
+      if (ptrDown) {
+        const tutorialButtons = buttons.filter((button) => button.id === 'tutorialNext' || button.id === 'tutorialSkip');
+        const tutorialButton = hitTestButton(tutorialButtons, ptrDown);
+        if (tutorialButton === 'tutorialNext' || tutorialButton === 'tutorialSkip') handleButtonClick(tutorialButton);
+      } else if (acts & ACT_CONFIRM) {
+        handleButtonClick('tutorialNext');
+      }
+      canvas.style.cursor = hoverId ? 'pointer' : 'default';
+      return;
+    }
 
     if (acts & ACT_MUTE) {
       audio.unlock();
@@ -203,20 +360,21 @@ function runGame() {
       if (screen === SCREEN_PLAY && world.state.phase !== PHASE_OVER) {
         audio.playClick(520);
         clearCharge();
-        screen = SCREEN_PAUSED;
+        setScreen(SCREEN_PAUSED);
         announce('Paused.');
         return;
       }
       if (screen === SCREEN_PAUSED) {
         audio.playClick(600);
-        screen = SCREEN_PLAY;
+        setScreen(SCREEN_PLAY);
         announce('Resumed.');
         return;
       }
     }
 
     if (acts & ACT_RESTART && (screen === SCREEN_OVER || screen === SCREEN_PAUSED || world.state.phase === PHASE_OVER)) {
-      startMatch();
+      if (screen === SCREEN_OVER && gameMode === 'tournament') setScreen(SCREEN_BRACKET);
+      else startMatch(gameMode);
       return;
     }
 
@@ -253,11 +411,17 @@ function runGame() {
     if (acts & ACT_CONFIRM) {
       audio.unlock();
       if (screen === SCREEN_TITLE || screen === SCREEN_OVER || world.state.phase === PHASE_OVER) {
-        startMatch();
+        if (screen === SCREEN_TITLE && tournament && ['active', 'advance'].includes(tournament.status)) {
+          startMatch('tournament');
+        } else if (screen === SCREEN_OVER && gameMode === 'tournament') {
+          setScreen(SCREEN_BRACKET);
+        } else {
+          startMatch('quick');
+        }
         return;
       }
       if (screen === SCREEN_PAUSED) {
-        screen = SCREEN_PLAY;
+        setScreen(SCREEN_PLAY);
         announce('Resumed.');
         return;
       }
@@ -308,12 +472,13 @@ function runGame() {
       return;
     }
     if (aiPhase === 'idle') {
-      aiPlan = ai.chooseShot(world.state);
+      const opponent = gameMode === 'tournament' ? OPPONENTS[tournament?.round || 0] : null;
+      aiPlan = ai.chooseShot(world.state, opponent?.difficulty || 1);
       world.state.aimSpin = aiPlan.spin;
       world.state.charging = false;
       aiTimer = 0.72;
       aiPhase = 'aim';
-      world.setNotice(`Gold (AI) lining up a ${aiPlan.label}...`, 'info', 1.2);
+      world.setNotice(`${opponent ? opponent.name : 'Gold (AI)'} lining up a ${aiPlan.label}...`, 'info', 1.2);
     } else if (aiPhase === 'aim') {
       // Smoothly swing AI aim line into place
       const lerp = 1 - Math.exp(-7 * dt);
@@ -329,7 +494,7 @@ function runGame() {
       if (aiTimer <= 0) {
         if (world.deliverStone(aiPlan.angle, aiPlan.power, aiPlan.spin)) {
           audio.playRelease(aiPlan.power);
-          announce(`Gold delivered a ${aiPlan.label}.`);
+          announce(`${gameMode === 'tournament' && tournament ? OPPONENTS[tournament.round].name : 'Gold'} delivered a ${aiPlan.label}.`);
         }
         aiPhase = 'idle';
       }
@@ -390,20 +555,51 @@ function runGame() {
     }
     if ((events & EVT_OUT) || (events & EVT_HOG)) {
       audio.playOut();
+      if (events & EVT_OUT && world.state.noticeText.startsWith('Takeout!')) audio.playCrowdCheer(0.7);
     }
     if (events & EVT_END_DONE) {
       const res = world.state.lastEndResult;
       if (res) {
         audio.playScoreChime(res.points, res.team === TEAM_CRIMSON);
+        if (res.points > 0) audio.playCrowdCheer(Math.min(1, 0.45 + res.points * 0.13));
         if (res.team === -1) announce(`End ${world.state.end} complete. Blank end.`);
         else announce(`End ${world.state.end} complete. ${TEAM_NAMES[res.team]} scores ${res.points}.`);
       }
     }
     if (events & EVT_MATCH_DONE) {
-      screen = SCREEN_OVER;
-      const won = world.state.scores[TEAM_CRIMSON] >= world.state.scores[TEAM_GOLD];
+      setScreen(SCREEN_OVER);
+      const won = world.state.scores[TEAM_CRIMSON] > world.state.scores[TEAM_GOLD];
+      records.matchesWon += won ? 1 : 0;
+      records.matchesLost += won ? 0 : 1;
+      records.endsWon += world.state.endHistory.filter((end) => end.team === TEAM_CRIMSON).length;
+      records.totalPoints += world.state.scores[TEAM_CRIMSON];
+      records.bestEndScore = Math.max(
+        records.bestEndScore,
+        ...world.state.endHistory.map((end) => end.crimson)
+      );
+      records.takeoutsMade += world.state.matchStats.takeouts[TEAM_CRIMSON];
+      if (gameMode === 'tournament' && tournament) {
+        records.bestTournamentRound = Math.max(records.bestTournamentRound, tournament.round + 1);
+        if (won) {
+          tournament.wins += 1;
+          if (tournament.round === 2) {
+            tournament.status = 'champion';
+            records.tournamentTitles += 1;
+          } else {
+            tournament.status = 'advance';
+          }
+        } else {
+          tournament.status = 'eliminated';
+        }
+        persistTournament();
+      }
+      persistRecords();
       audio.playMatchFanfare(won);
-      announce(`Match complete. Crimson ${world.state.scores[TEAM_CRIMSON]}, Gold ${world.state.scores[TEAM_GOLD]}.`);
+      announce(gameMode === 'tournament'
+        ? (tournament?.status === 'champion' ? 'Tournament champion! The cup is yours.'
+          : tournament?.status === 'advance' ? 'Round won. Advance to the next tournament match.'
+            : `${OPPONENTS[tournament?.round || 0].name} eliminated you from the tournament.`)
+        : `Match complete. Crimson ${world.state.scores[TEAM_CRIMSON]}, Gold ${world.state.scores[TEAM_GOLD]}.`);
     }
     void EVT_STOP;
   }
@@ -425,19 +621,36 @@ function runGame() {
       audio.updateLoops(0, 0, 0);
     }
 
-    renderer.draw(world.state, screen, { muted: audio.isMuted(), hoverId });
+    if (transitionTimer > 0) transitionTimer = Math.max(0, transitionTimer - dt);
+    const fadeAlpha = transitionTimer > 0
+      ? 1 - Math.abs(transitionTimer - 0.13) / 0.13
+      : 0;
+    const opponent = gameMode === 'tournament' && tournament ? OPPONENTS[tournament.round] : null;
+    renderer.draw(world.state, screen, {
+      muted: audio.isMuted(),
+      hoverId,
+      time: now / 1000,
+      mode: gameMode,
+      opponent,
+      tournament,
+      opponents: OPPONENTS,
+      records,
+      tutorialOpen,
+      tutorialStep,
+      fadeAlpha,
+    });
   }
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && screen === SCREEN_PLAY && world.state.phase !== PHASE_OVER) {
       clearCharge();
-      screen = SCREEN_PAUSED;
+      setScreen(SCREEN_PAUSED);
       audio.updateLoops(0, 0, 0);
       announce('Paused.');
     }
   });
 
-  announce('Granite & Gold: Curling Club. Press Space or click Play Match to start.');
+  announce('Granite & Gold: Curling Club. Choose Quick Match or Tournament; press H for help and L for records.');
   requestAnimationFrame(frame);
 }
 
